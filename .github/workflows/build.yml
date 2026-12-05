@@ -25,6 +25,10 @@ jobs:
             cc: musl-gcc
             target: linux-musl
             extra: "-static"
+          - os: windows-latest
+            cc: cl
+            target: windows
+            extra: ""
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -35,15 +39,24 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y musl-tools
 
+      - name: Setup MSVC
+        if: matrix.target == 'windows'
+        uses: microsoft/setup-msbuild@v2
+
       - name: Build
         run: |
-          ${{ matrix.cc }} -O2 -Wall -Wextra -pedantic ${{ matrix.extra }} -o cping-${{ matrix.target }} cping.c
+          if [ "${{ matrix.target }}" = "windows" ]; then
+            cl /O2 /W4 /MT -Fe:cping-${{ matrix.target }}.exe cping-windows.c /link iphlpapi.lib ws2_32.lib
+          else
+            ${{ matrix.cc }} -O2 -Wall -Wextra -pedantic ${{ matrix.extra }} -o cping-${{ matrix.target }} cping.c
+          fi
+        shell: bash
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: cping-${{ matrix.target }}
-          path: cping-${{ matrix.target }}
+          path: cping-${{ matrix.target }}${{ matrix.target == 'windows' && '.exe' || '' }}
 
   release:
     needs: build
@@ -61,4 +74,5 @@ jobs:
             cping-macos
             cping-linux-glibc
             cping-linux-musl
+            cping-windows.exe
           generate_release_notes: true

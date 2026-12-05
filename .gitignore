@@ -1,4 +1,5 @@
 cping
-cping-*
+/cping-*
+!/cping-windows.c
 *.o
 *.out
