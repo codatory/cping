@@ -15,12 +15,15 @@ jobs:
           - os: macos-latest
             cc: cc
             target: macos
+            extra: ""
           - os: ubuntu-latest
             cc: cc
             target: linux-glibc
+            extra: ""
           - os: ubuntu-latest
             cc: musl-gcc
             target: linux-musl
+            extra: "-static"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -33,7 +36,7 @@ jobs:
 
       - name: Build
         run: |
-          ${{ matrix.cc }} -O2 -Wall -Wextra -pedantic -o cping-${{ matrix.target }} cping.c
+          ${{ matrix.cc }} -O2 -Wall -Wextra -pedantic ${{ matrix.extra }} -o cping-${{ matrix.target }} cping.c
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
