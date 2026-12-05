@@ -46,7 +46,7 @@ jobs:
       - name: Build
         run: |
           if [ "${{ matrix.target }}" = "windows" ]; then
-            cl /O2 /W4 /MT -Fe:cping-${{ matrix.target }}.exe cping-windows.c /link iphlpapi.lib ws2_32.lib
+            MSYS2_ARG_CONV_EXCL="*" cl /O2 /W4 /MT -Fe:cping-${{ matrix.target }}.exe cping-windows.c /link iphlpapi.lib ws2_32.lib
           else
             ${{ matrix.cc }} -O2 -Wall -Wextra -pedantic ${{ matrix.extra }} -o cping-${{ matrix.target }} cping.c
           fi
