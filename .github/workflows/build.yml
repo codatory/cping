@@ -2,9 +2,10 @@ name: build
 
 on:
   push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
+    tags: ['v*']
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -43,3 +44,21 @@ jobs:
         with:
           name: cping-${{ matrix.target }}
           path: cping-${{ matrix.target }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cping-*
+          merge-multiple: true
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            cping-macos
+            cping-linux-glibc
+            cping-linux-musl
+          generate_release_notes: true
