@@ -60,7 +60,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           echo '1 0' | sudo tee /proc/sys/net/ipv4/ping_group_range
-          echo '1 0' | sudo tee /proc/sys/net/ipv6/ping_group_range
+          [ -e /proc/sys/net/ipv6/ping_group_range ] && echo '1 0' | sudo tee /proc/sys/net/ipv6/ping_group_range || true
 
       - name: Smoke test
         if: matrix.target != 'windows'
