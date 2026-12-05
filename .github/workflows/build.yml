@@ -65,16 +65,19 @@ jobs:
       - name: Smoke test
         if: matrix.target != 'windows'
         run: |
-          ./cping-${{ matrix.target }} 127.0.0.1 2 1000 100
-          ./cping-${{ matrix.target }} ::1 2 1000 100
-          ./cping-${{ matrix.target }} -4 127.0.0.1 1 500 0 >/dev/null
-          ./cping-${{ matrix.target }} -6 ::1 1 500 0 >/dev/null
-          if ./cping-${{ matrix.target }} 127.0.0.1 1 0 0 2>&1 | grep -q "timeout must be"; then
+          # GitHub's Linux runners block unprivileged ICMP (ping_group_range is
+          # reset by the runner service); sudo covers the socket-permission case.
+          run() { if sudo -n true 2>/dev/null; then sudo "$@"; else "$@"; fi; }
+          run ./cping-${{ matrix.target }} 127.0.0.1 2 1000 100
+          run ./cping-${{ matrix.target }} ::1 2 1000 100
+          run ./cping-${{ matrix.target }} -4 127.0.0.1 1 500 0 >/dev/null
+          run ./cping-${{ matrix.target }} -6 ::1 1 500 0 >/dev/null
+          if run ./cping-${{ matrix.target }} 127.0.0.1 1 0 0 2>&1 | grep -q "timeout must be"; then
             echo "arg validation ok"
           else
             echo "arg validation failed" && exit 1
           fi
-          if ./cping-${{ matrix.target }} -4 -6 127.0.0.1 2>&1 | grep -q "mutually exclusive"; then
+          if run ./cping-${{ matrix.target }} -4 -6 127.0.0.1 2>&1 | grep -q "mutually exclusive"; then
             echo "flag conflict ok"
           else
             echo "flag conflict failed" && exit 1
