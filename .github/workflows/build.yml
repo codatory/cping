@@ -1,0 +1,42 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            cc: cc
+            target: macos
+          - os: ubuntu-latest
+            cc: cc
+            target: linux-glibc
+          - os: ubuntu-latest
+            cc: musl-gcc
+            target: linux-musl
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install musl tools
+        if: matrix.target == 'linux-musl'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Build
+        run: |
+          ${{ matrix.cc }} -O2 -Wall -Wextra -pedantic -o cping-${{ matrix.target }} cping.c
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cping-${{ matrix.target }}
+          path: cping-${{ matrix.target }}
