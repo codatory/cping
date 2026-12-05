@@ -56,6 +56,10 @@ jobs:
           fi
         shell: bash
 
+      - name: Allow unprivileged ICMP
+        if: runner.os == 'Linux'
+        run: echo '1 0' | sudo tee /proc/sys/net/ipv4/ping_group_range
+
       - name: Smoke test
         if: matrix.target != 'windows'
         run: |
