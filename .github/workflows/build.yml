@@ -41,7 +41,7 @@ jobs:
 
       - name: Setup MSVC
         if: matrix.target == 'windows'
-        uses: microsoft/setup-msbuild@v2
+        uses: ilammy/msvc-dev-cmd@v1
 
       - name: Build
         run: |
