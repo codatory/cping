@@ -2,7 +2,11 @@ name: build
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
+  schedule:
+    - cron: '0 6 * * 1'
+  pull_request:
 
 permissions:
   contents: write
@@ -52,6 +56,24 @@ jobs:
           fi
         shell: bash
 
+      - name: Smoke test
+        if: matrix.target != 'windows'
+        run: |
+          ./cping-${{ matrix.target }} 127.0.0.1 2 1000 100
+          ./cping-${{ matrix.target }} ::1 2 1000 100
+          ./cping-${{ matrix.target }} -4 127.0.0.1 1 500 0 >/dev/null
+          ./cping-${{ matrix.target }} -6 ::1 1 500 0 >/dev/null
+          if ./cping-${{ matrix.target }} 127.0.0.1 1 0 0 2>&1 | grep -q "timeout must be"; then
+            echo "arg validation ok"
+          else
+            echo "arg validation failed" && exit 1
+          fi
+          if ./cping-${{ matrix.target }} -4 -6 127.0.0.1 2>&1 | grep -q "mutually exclusive"; then
+            echo "flag conflict ok"
+          else
+            echo "flag conflict failed" && exit 1
+          fi
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -59,6 +81,7 @@ jobs:
           path: cping-${{ matrix.target }}${{ matrix.target == 'windows' && '.exe' || '' }}
 
   release:
+    if: startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-latest
     steps:

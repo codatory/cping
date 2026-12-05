@@ -1,6 +1,7 @@
 // cping - minimal Cisco-style ping. Single C file, no deps.
-// usage: ./cping <host> [count] [timeout_ms] [interval_ms]
+// usage: ./cping [-4|-6] <host> [count] [timeout_ms] [interval_ms]
 // IPv4 + IPv6 via unprivileged DGRAM ICMP sockets (macOS, Linux).
+// -4/-6 force the address family; by default the first resolved address wins.
 // IPv4: userspace checksum (macOS kernel won't fill DGRAM-ICMP; Linux fills it, harmless).
 // IPv6: kernel computes the checksum on both.
 #include <stdio.h>
@@ -8,6 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <netinet/in.h>
@@ -21,6 +23,22 @@
 
 struct icmp { unsigned char type, code; unsigned short cksum, id, seq; };
 
+static volatile sig_atomic_t got_sigint;
+
+static void on_sigint(int sig) { (void)sig; got_sigint = 1; }
+
+static void sleep_ms(int ms) {
+    while (ms > 0) {
+        unsigned long remaining = (unsigned long)ms * 1000;
+        while (usleep(remaining)) {
+            if (errno == EINTR && !got_sigint) continue;
+            return;
+        }
+        if (got_sigint) return;
+        ms = 0;
+    }
+}
+
 // RFC 1071 checksum. memcpy avoids unaligned short loads (UB on strict-alignment
 // hosts) while staying host-endian, so the result matches the wire format.
 static unsigned short csum(const unsigned char *p, int n) {
@@ -33,15 +51,57 @@ static unsigned short csum(const unsigned char *p, int n) {
     return (unsigned short)~s;
 }
 
-int main(int argc, char **argv) {
-    if (argc < 2) { fprintf(stderr, "usage: %s host [count] [timeout_ms] [interval_ms]\n", argv[0]); return 1; }
-    const char *host = argv[1];
-    int count    = argc > 2 ? atoi(argv[2]) : 5;
-    int tmo      = argc > 3 ? atoi(argv[3]) : 2000;
-    int interval = argc > 4 ? atoi(argv[4]) : 1000;
-    if (count < 1) count = 1;
+// Copies the first sizeof(*dst) bytes of p into dst without an unaligned load.
+static void icmp_copy(void *dst, const unsigned char *p, size_t n) {
+    struct icmp tmp;
+    memcpy(&tmp, p, n);
+    *(struct icmp *)dst = tmp;
+}
+static void print_stats(int sent, int ok, double mn, double sum, double mx) {
+    if (!sent) return;
+    printf("Success rate is %d percent (%d/%d), round-trip min/avg/max = ",
+           ok * 100 / sent, ok, sent);
+    if (ok) printf("%.1f/%.1f/%.1f ms\n", mn, sum / ok, mx);
+    else    printf("0/0/0 ms\n");
+}
 
-    struct addrinfo hints = { .ai_family = AF_UNSPEC, .ai_socktype = SOCK_DGRAM }, *res;
+int main(int argc, char **argv) {
+    // Parse flags (-4/-6) anywhere before the host; host then takes the next
+    // non-flag arg, and count/timeout/interval follow it positionally.
+    int force_v4 = 0, force_v6 = 0;
+    int host_idx = -1;
+    for (int a = 1; a < argc; a++) {
+        if (!strcmp(argv[a], "-4")) { force_v4 = 1; continue; }
+        if (!strcmp(argv[a], "-6")) { force_v6 = 1; continue; }
+        if (argv[a][0] == '-' && !strcmp(argv[a], "--")) continue;
+        if (argv[a][0] == '-') {
+            fprintf(stderr, "cping: unknown option %s\n", argv[a]); return 1;
+        }
+        host_idx = a;
+        break;
+    }
+    if (force_v4 && force_v6) { fprintf(stderr, "cping: -4 and -6 are mutually exclusive\n"); return 1; }
+    if (host_idx < 0) {
+        fprintf(stderr, "usage: %s [-4|-6] host [count] [timeout_ms] [interval_ms]\n", argv[0]); return 1;
+    }
+    const char *host = argv[host_idx];
+    int rest = argc - host_idx - 1;
+    int count    = rest > 0 ? atoi(argv[host_idx + 1]) : 5;
+    int tmo      = rest > 1 ? atoi(argv[host_idx + 2]) : 2000;
+    int interval = rest > 2 ? atoi(argv[host_idx + 3]) : 1000;
+    if (count < 1) count = 1;
+    if (tmo < 1 || interval < 0) {
+        fprintf(stderr, "cping: timeout must be > 0 ms and interval >= 0 ms\n");
+        return 1;
+    }
+
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_sigint;
+    sigaction(SIGINT, &sa, NULL);
+
+    int af = force_v4 ? AF_INET : force_v6 ? AF_INET6 : AF_UNSPEC;
+    struct addrinfo hints = { .ai_family = af, .ai_socktype = SOCK_DGRAM }, *res;
     if (getaddrinfo(host, NULL, &hints, &res) || !res) {
         fprintf(stderr, "cping: cannot resolve %s\n", host); return 1;
     }
@@ -52,7 +112,9 @@ int main(int argc, char **argv) {
     int fd = socket(res->ai_family, SOCK_DGRAM, proto);
     if (fd < 0) { perror("cping: socket"); freeaddrinfo(res); return 1; }
     struct timeval tv = { tmo / 1000, (tmo % 1000) * 1000 };
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) < 0) {
+        perror("cping: setsockopt"); close(fd); freeaddrinfo(res); return 1;
+    }
 
     unsigned char pkt[PKT];
     struct icmp *h = (struct icmp *)pkt;
@@ -67,7 +129,8 @@ int main(int argc, char **argv) {
     double mn = 1e18, mx = 0, sum = 0;
 
     for (int i = 0; i < count; i++) {
-        if (i > 0 && interval > 0) usleep(interval * 1000);
+        if (got_sigint) break;
+        if (i > 0 && interval > 0) sleep_ms(interval);
         h->seq = htons(i + 1);
         h->cksum = 0; // cksum field must read as 0 while summing, or the prior value corrupts it
         if (!v6) h->cksum = csum(pkt, PKT); // kernel won't fill IPv4 DGRAM checksum
@@ -91,10 +154,11 @@ int main(int argc, char **argv) {
             if (n >= 20 && (buf[0] & 0xf0) == 0x40) off = (buf[0] & 0x0f) * 4; // IPv4
             else if (n >= 40 && (buf[0] & 0xf0) == 0x60) off = 40;             // IPv6
             if (n < (ssize_t)(off + sizeof(struct icmp))) continue;
-            struct icmp *rp = (struct icmp *)(buf + off);
+            struct icmp rp;
+            icmp_copy(&rp, buf + off, sizeof rp); // unaligned-safe load
             // An echoed echo request coming back to us: not the reply we want.
-            if (rp->type == type_req) continue;
-            got = (rp->type == type_rep && ntohs(rp->seq) == i + 1);
+            if (rp.type == type_req) continue;
+            got = (rp.type == type_rep && ntohs(rp.seq) == i + 1);
         }
         if (got) {
             double rtt = (t1.tv_sec - t0.tv_sec) * 1000.0 + (t1.tv_usec - t0.tv_usec) / 1000.0;
@@ -109,12 +173,7 @@ int main(int argc, char **argv) {
     }
 
     printf("\n");
-    if (sent) {
-        printf("Success rate is %d percent (%d/%d), round-trip min/avg/max = ",
-               ok * 100 / sent, ok, sent);
-        if (ok) printf("%.1f/%.1f/%.1f ms\n", mn, sum / ok, mx);
-        else    printf("0/0/0 ms\n");
-    }
+    print_stats(sent, ok, mn, sum, mx);
     freeaddrinfo(res);
     close(fd);
     return ok == sent && sent ? 0 : 1;

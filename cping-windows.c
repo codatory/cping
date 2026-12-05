@@ -2,7 +2,7 @@
 // The Unix build (cping.c) uses unprivileged DGRAM ICMP sockets; Windows has
 // no equivalent, so this file uses the same APIs ping.exe uses instead.
 // Different enough that it stays a separate file rather than #ifdef soup.
-// usage: cping-windows.exe <host> [count] [timeout_ms] [interval_ms]
+// usage: cping-windows.exe [-4|-6] <host> [count] [timeout_ms] [interval_ms]
 // Build: cc -o cping-windows.exe cping-windows.c -liphlpapi -lws2_32
 // ICMPv6 (Icmp6*) requires Windows Vista or later.
 
@@ -22,18 +22,45 @@
 
 #define PKT 64
 #define REPLY 1024
-#define ICMP6_ECHO_REPLY 129
+
+static void print_stats(int sent, int ok, double mn, double sum, double mx) {
+    if (!sent) return;
+    printf("Success rate is %d percent (%d/%d), round-trip min/avg/max = ",
+           ok * 100 / sent, ok, sent);
+    if (ok) printf("%.1f/%.1f/%.1f ms\n", mn, sum / ok, mx);
+    else    printf("0/0/0 ms\n");
+}
 
 int main(int argc, char **argv) {
-    if (argc < 2) {
-        fprintf(stderr, "usage: %s host [count] [timeout_ms] [interval_ms]\n", argv[0]);
+    // Parse flags (-4/-6) anywhere before the host; host then takes the next
+    // non-flag arg, and count/timeout/interval follow it positionally.
+    int force_v4 = 0, force_v6 = 0;
+    int host_idx = -1;
+    for (int a = 1; a < argc; a++) {
+        if (!strcmp(argv[a], "-4")) { force_v4 = 1; continue; }
+        if (!strcmp(argv[a], "-6")) { force_v6 = 1; continue; }
+        if (argv[a][0] == '-' && !strcmp(argv[a], "--")) continue;
+        if (argv[a][0] == '-') {
+            fprintf(stderr, "cping: unknown option %s\n", argv[a]); return 1;
+        }
+        host_idx = a;
+        break;
+    }
+    if (force_v4 && force_v6) { fprintf(stderr, "cping: -4 and -6 are mutually exclusive\n"); return 1; }
+    if (host_idx < 0) {
+        fprintf(stderr, "usage: %s [-4|-6] host [count] [timeout_ms] [interval_ms]\n", argv[0]);
         return 1;
     }
-    const char *host = argv[1];
-    int count    = argc > 2 ? atoi(argv[2]) : 5;
-    int tmo      = argc > 3 ? atoi(argv[3]) : 2000;
-    int interval = argc > 4 ? atoi(argv[4]) : 1000;
+    const char *host = argv[host_idx];
+    int rest = argc - host_idx - 1;
+    int count    = rest > 0 ? atoi(argv[host_idx + 1]) : 5;
+    int tmo      = rest > 1 ? atoi(argv[host_idx + 2]) : 2000;
+    int interval = rest > 2 ? atoi(argv[host_idx + 3]) : 1000;
     if (count < 1) count = 1;
+    if (tmo < 1 || interval < 0) {
+        fprintf(stderr, "cping: timeout must be > 0 ms and interval >= 0 ms\n");
+        return 1;
+    }
 
     // getaddrinfo needs Winsock initialized first.
     WSADATA wsa;
@@ -42,7 +69,8 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    struct addrinfo hints = { .ai_family = AF_UNSPEC, .ai_socktype = SOCK_DGRAM }, *res;
+    int af = force_v4 ? AF_INET : force_v6 ? AF_INET6 : AF_UNSPEC;
+    struct addrinfo hints = { .ai_family = af, .ai_socktype = SOCK_DGRAM }, *res;
     if (getaddrinfo(host, NULL, &hints, &res) || !res) {
         fprintf(stderr, "cping: cannot resolve %s\n", host);
         WSACleanup();
@@ -99,12 +127,7 @@ int main(int argc, char **argv) {
             fflush(stdout);
         }
         printf("\n");
-        if (sent) {
-            printf("Success rate is %d percent (%d/%d), round-trip min/avg/max = ",
-                   ok * 100 / sent, ok, sent);
-            if (ok) printf("%.1f/%.1f/%.1f ms\n", mn, sum / ok, mx);
-            else    printf("0/0/0 ms\n");
-        }
+        print_stats(sent, ok, mn, sum, mx);
         IcmpCloseHandle(h);
         freeaddrinfo(res);
         WSACleanup();
@@ -147,12 +170,7 @@ int main(int argc, char **argv) {
     }
 
     printf("\n");
-    if (sent) {
-        printf("Success rate is %d percent (%d/%d), round-trip min/avg/max = ",
-               ok * 100 / sent, ok, sent);
-        if (ok) printf("%.1f/%.1f/%.1f ms\n", mn, sum / ok, mx);
-        else    printf("0/0/0 ms\n");
-    }
+    print_stats(sent, ok, mn, sum, mx);
     IcmpCloseHandle(h);
     freeaddrinfo(res);
     WSACleanup();

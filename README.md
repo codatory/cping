@@ -21,15 +21,21 @@ No libraries, no configure step. Compiles clean under `-Wall -Wextra -pedantic`
 ## Usage
 
 ```sh
-./cping <host> [count] [timeout_ms] [interval_ms]
+./cping [-4|-6] <host> [count] [timeout_ms] [interval_ms]
 ```
 
 | Arg | Default | Meaning |
 |---|---|---|
+| `-4` | (off) | force IPv4 (fails if host has no A record) |
+| `-6` | (off) | force IPv6 (fails if host has no AAAA record) |
 | `host` | (required) | hostname or IP, v4 or v6 |
 | `count` | 5 | number of echoes to send |
-| `timeout_ms` | 2000 | per-echo reply timeout |
-| `interval_ms` | 1000 | delay between sends |
+| `timeout_ms` | 2000 | per-echo reply timeout, must be > 0 |
+| `interval_ms` | 1000 | delay between sends, must be >= 0 |
+
+Without `-4`/`-6`, the first resolved address wins (IPv6 first if DNS returns both).
+`timeout_ms` and `interval_ms` are validated: invalid values exit with an error
+instead of hanging or misbehaving.
 
 Exit code is 0 only if every sent echo got a reply.
 
@@ -37,6 +43,7 @@ Exit code is 0 only if every sent echo got a reply.
 ./cping 1.1.1.1 5            # 5 pings, 2s timeout, 1s interval
 ./cping 2606:4700:4700::1111 # IPv6
 ./cping ::1 3 1000 200       # loopback, 1s timeout, 200ms interval
+./cping -4 example.com 3     # force IPv4
 ```
 
 ## Compatibility
